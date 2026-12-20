@@ -8,8 +8,9 @@
   let ctx = mainCtx; // swapped briefly to draw paw pictures on the menu cards
 
   // ---------- Look ----------
-  const OUTLINE = '#6b3a17';
-  const FONT = '"Arial Rounded MT Bold", "Trebuchet MS", system-ui, sans-serif';
+  const OUTLINE = '#0d0606';
+  const FONT = '"Metal Mania", Impact, "Arial Narrow Bold", sans-serif';
+  const UI_FONT = '"Barlow Condensed", "Arial Narrow", system-ui, sans-serif'; // small labels stay plain and readable
 
   // The cats you can play as. Each one changes how the paws look.
   //   arm/paw/outline: fur colors   pattern: swirl | tortie | tuxedo
@@ -51,8 +52,8 @@
   // What can cross the floor. pts = points, r = size, speed = pixels/second at normal size.
   const TYPES = {
     mouse:     { pts: 10, r: 30, speed: [150, 230] },
-    yarn:      { pts: 5,  r: 27, speed: [110, 170], colors: ['#e0505a', '#5b8fd6', '#9b6bd1', '#3fae7a', '#f0a830'] },
-    butterfly: { pts: 15, r: 24, speed: [90, 140],  colors: ['#4fb3e8', '#f27ab0', '#b48cf0', '#8ad04f'] }, // no yellow, so they never look like bees
+    yarn:      { pts: 5,  r: 27, speed: [110, 170], colors: ['#ff6a1f', '#ff3b1f', '#4fd1ff', '#8cff3a', '#c77dff'] }, // burning skulls: the fire color
+    butterfly: { pts: 15, r: 24, speed: [90, 140],  colors: ['#7a2a3a', '#5e3a7a', '#3f4f7a', '#2f5a4a'] }, // bats: wing color (never orange, so they never look like bees)
     fly:       { pts: 25, r: 15, speed: [250, 340] },
     bee:       { pts: 0,  r: 24, speed: [130, 190], bad: true },
     // Medium-mode pickups: swat them to grab them.
@@ -71,11 +72,11 @@
     },
     medium: {
       name: 'Medium', color: '#ffd166', bees: true, escapeHurts: false, pickups: true, timer: 0, speedCap: 1.9,
-      lines: ['Things that get away are free, but bees sting!', 'Grab brass knuckles to stop stings for 5s, and snacks for a life.'],
+      lines: ['Things that get away are free, but hellfire bees burn!', 'Grab spiked knuckles to stop stings for 5s, and bones for a life.'],
     },
     hard: {
       name: 'Hard', color: '#ff8a7a', bees: true, escapeHurts: true, pickups: false, timer: 0, speedCap: 1.9,
-      lines: ['Bees sting, and anything that gets away costs a life.', 'No immunity and no extra lives.'],
+      lines: ['Hellfire bees burn, and anything that gets away costs a life.', 'No immunity and no extra lives.'],
     },
   };
   const DIFF_ORDER = ['easy', 'medium', 'hard'];
@@ -145,110 +146,231 @@
   function text(str, x, y, size, color, align = 'center', alpha = 1) {
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.font = `bold ${size}px ${FONT}`;
+    ctx.font = size >= 26 ? `${size}px ${FONT}` : `bold ${size}px ${UI_FONT}`;
     ctx.textAlign = align;
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     ctx.lineWidth = Math.max(3, size * 0.16);
-    ctx.strokeStyle = 'rgba(45, 22, 6, 0.85)';
+    ctx.strokeStyle = 'rgba(8, 2, 2, 0.92)';
     ctx.strokeText(str, x, y);
+    // a faint hellfire glow behind big words
+    if (size >= 26) { ctx.shadowColor = 'rgba(255, 70, 15, 0.7)'; ctx.shadowBlur = size * 0.35; }
     ctx.fillStyle = color;
     ctx.fillText(str, x, y);
     ctx.restore();
   }
 
-  // ---------- Sound: effects + background music (made on the fly, no audio files) ----------
-  let actx = null, sfxBus = null, musicBus = null;
-  let sfxOn = localStorage.getItem('keecatch-sfx') !== 'off';
+  // ---------- Sound: background music (made on the fly, no audio files) ----------
+  // Everything is synthesized: guitars are detuned sawtooth power chords pushed through a
+  // distortion curve and a "speaker cabinet" filter; drums are shaped noise and sine thumps.
+  let actx = null, musicBus = null;
+  let musicAmp = null, noiseBuf = null;
   let musicOn = localStorage.getItem('keecatch-music') !== 'off';
+  const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+  // An "amp": drive -> soft clipping -> cabinet low-pass -> output level.
+  function makeAmp(dest, drive, cutoff, level) {
+    const pre = actx.createGain();
+    pre.gain.value = drive;
+    const shaper = actx.createWaveShaper();
+    const n = 2048, curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; curve[i] = Math.tanh(x * 3.2) * 0.9; }
+    shaper.curve = curve;
+    shaper.oversample = '4x';
+    const cab = actx.createBiquadFilter();
+    cab.type = 'lowpass';
+    cab.frequency.value = cutoff;
+    cab.Q.value = 0.9;
+    const mid = actx.createBiquadFilter(); // scoop the mids a little, for that metal tone
+    mid.type = 'peaking';
+    mid.frequency.value = 800;
+    mid.gain.value = -5;
+    const out = actx.createGain();
+    out.gain.value = level;
+    pre.connect(shaper).connect(cab).connect(mid).connect(out).connect(dest);
+    return pre;
+  }
 
   // Browsers only allow sound after the player clicks or presses a key, so this runs on every input.
   function wakeAudio() {
     if (!actx) {
       try {
         actx = new (window.AudioContext || window.webkitAudioContext)();
-        sfxBus = actx.createGain();
-        sfxBus.connect(actx.destination);
+        const master = actx.createDynamicsCompressor(); // keeps the stacked guitars from clipping
+        master.threshold.value = -14;
+        master.ratio.value = 4;
+        master.connect(actx.destination);
         musicBus = actx.createGain();
-        musicBus.gain.value = musicOn ? 1 : 0;
-        musicBus.connect(actx.destination);
+        musicBus.gain.value = musicOn ? 0.8 : 0;
+        musicBus.connect(master);
+        musicAmp = makeAmp(musicBus, 9, 3400, 0.16);
+        noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+        const d = noiseBuf.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       } catch (e) { actx = null; }
     }
     if (actx && actx.state === 'suspended') actx.resume();
     if (actx && musicOn) music.start();
   }
 
-  function tone(f1, f2, dur, type = 'sine', vol = 0.12, delay = 0) {
-    if (!actx || !sfxOn) return;
-    const t0 = actx.currentTime + delay;
-    const o = actx.createOscillator();
+  // A distorted power chord (root, fifth, octave) into the given amp.
+  //   bend: semitones to slide over the note (negative = dive)
+  function powerChord(amp, m, t, dur, vol, bend = 0) {
     const g = actx.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(f1, t0);
-    o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
-    g.gain.setValueAtTime(vol, t0);
-    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-    o.connect(g).connect(sfxBus);
-    o.start(t0);
-    o.stop(t0 + dur + 0.02);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.006);
+    g.gain.setValueAtTime(vol, t + dur * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    g.connect(amp);
+    for (const [iv, det] of [[0, -7], [0, 7], [7, 0], [12, 4]]) {
+      const o = actx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(mtof(m + iv), t);
+      if (bend) o.frequency.exponentialRampToValueAtTime(mtof(m + iv + bend), t + dur);
+      o.detune.value = det;
+      o.connect(g);
+      o.start(t);
+      o.stop(t + dur + 0.05);
+    }
   }
 
-  function setSfx(on) {
-    sfxOn = on;
-    localStorage.setItem('keecatch-sfx', on ? 'on' : 'off');
+  // Shaped noise: drums, whooshes, sizzles.
+  function noise(dest, t, dur, vol, type, f1, f2 = f1, q = 0.8) {
+    const src = actx.createBufferSource();
+    src.buffer = noiseBuf;
+    const f = actx.createBiquadFilter();
+    f.type = type;
+    f.frequency.setValueAtTime(f1, t);
+    if (f2 !== f1) f.frequency.exponentialRampToValueAtTime(f2, t + dur);
+    f.Q.value = q;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(dest);
+    src.start(t, Math.random() * 0.5);
+    src.stop(t + dur + 0.02);
   }
+
+  function kick(dest, t, vol) {
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(140, t);
+    o.frequency.exponentialRampToValueAtTime(42, t + 0.12);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    o.connect(g).connect(dest);
+    o.start(t);
+    o.stop(t + 0.25);
+    noise(dest, t, 0.015, vol * 0.4, 'highpass', 2500); // beater click
+  }
+
+  function snare(dest, t, vol) {
+    noise(dest, t, 0.18, vol, 'bandpass', 1900, 1200, 0.7);
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(220, t);
+    o.frequency.exponentialRampToValueAtTime(150, t + 0.08);
+    g.gain.setValueAtTime(vol * 0.7, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+    o.connect(g).connect(dest);
+    o.start(t);
+    o.stop(t + 0.12);
+  }
+
 
   function setMusic(on) {
     musicOn = on;
     localStorage.setItem('keecatch-music', on ? 'on' : 'off');
     if (!actx) { if (on) wakeAudio(); return; }
-    musicBus.gain.setTargetAtTime(on ? 1 : 0, actx.currentTime, 0.08);
+    musicBus.gain.setTargetAtTime(on ? 0.8 : 0, actx.currentTime, 0.08);
     if (on) music.start(); else setTimeout(() => { if (!musicOn) music.stop(); }, 400);
   }
 
-  // A bouncy little loop: melody over C - A minor - F - G, with bass and soft chord plucks.
+  // A chugging riff in E Phrygian at 150 BPM, with double-kick drums and a lead on every other pass.
   const music = (() => {
-    const BPM = 112;
-    const STEP = 60 / BPM / 2; // eighth notes
-    const _ = 0;
-    const MELODY = [
-      76, _, 79, _, 81, 79, 76, _,   74, _, 76, _, 72, _, _, _,
-      72, _, 74, 76, 77, _, 76, _,   74, 76, 74, _, 71, _, _, _,
-      79, _, 81, _, 84, 81, 79, _,   76, _, 79, _, 81, _, _, _,
-      77, _, 76, _, 72, _, 69, _,    71, _, 74, _, 72, _, _, _,
+    const BPM = 150;
+    const STEP = 60 / BPM / 4; // sixteenth notes
+    const E2 = 40, E4 = 64;
+    // One line per bar, 16 sixteenths each.
+    //   x = palm-muted chug on low E   0-9 / a-c = power chord, semitones above E   - = hold   . = rest
+    const RIFF = [
+      'x.xx.xx.1---0---',
+      'x.xx.xx.3---1---',
+      'x.xx.xx.6---5---',
+      'x.x.x.x.3-1-0---',
     ];
-    const BASS = [48, 45, 41, 43];
-    const CHORDS = [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]];
-    const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+    // Lead guitar, semitones above E4 (same symbols, no chugs).
+    const LEAD = [
+      '7---5---3---1---',
+      '0-------3-5-7---',
+      'a---8---7---5---',
+      '6-------7-------',
+    ];
+    // Drums per bar: k = kick, s = snare, h = hi-hat, C = crash (plus kick)
+    const DRUMS = [
+      'C.k.s.kkk.k.s.k.',
+      'k.k.s.kkk.k.s.k.',
+      'k.k.s.kkk.k.s.k.',
+      'kkkkskkkkkkkskkk',
+    ];
+    const parse = (line) => {
+      const out = [];
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '.' || ch === '-') { out.push(null); continue; }
+        let len = 1;
+        while (line[i + len] === '-') len++;
+        out.push(ch === 'x' ? { mute: true, n: 0, len: 1 } : { n: parseInt(ch, 36), len });
+      }
+      return out;
+    };
+    const riff = RIFF.map(parse), lead = LEAD.map(parse);
     let timer = null, step = 0, next = 0;
 
-    function note(m, t, dur, type, vol) {
+    function leadNote(m, t, dur) {
       const o = actx.createOscillator();
+      const vib = actx.createOscillator();
+      const vibAmt = actx.createGain();
       const g = actx.createGain();
-      o.type = type;
-      o.frequency.setValueAtTime(mtof(m), t);
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(mtof(m - 1), t);
+      o.frequency.exponentialRampToValueAtTime(mtof(m), t + 0.05); // a little slide up into each note
+      vib.frequency.value = 6;
+      vibAmt.gain.setValueAtTime(0, t);
+      vibAmt.gain.linearRampToValueAtTime(mtof(m) * 0.012, t + dur * 0.6); // vibrato blooms on long notes
+      vib.connect(vibAmt).connect(o.frequency);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.05, t + 0.02);
+      g.gain.setValueAtTime(0.05, t + dur * 0.8);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(g).connect(musicBus);
-      o.start(t);
-      o.stop(t + dur + 0.05);
+      o.connect(g).connect(musicAmp);
+      o.start(t); vib.start(t);
+      o.stop(t + dur + 0.05); vib.stop(t + dur + 0.05);
     }
 
     function tick() {
       if (!actx) return;
       if (next < actx.currentTime) next = actx.currentTime + 0.05; // catch up after the tab was hidden
       while (next < actx.currentTime + 0.25) {
-        const bar = Math.floor(step / 8) % 4;
-        const beat = step % 8;
-        const m = MELODY[step % MELODY.length];
-        if (m) {
-          note(m, next, 0.3, 'triangle', 0.05);
-          note(m + 12, next, 0.12, 'sine', 0.012);
+        const bar = Math.floor(step / 16) % 4;
+        const s = step % 16;
+        const pass = Math.floor(step / 64);
+        const r = riff[bar][s];
+        if (r) {
+          if (r.mute) powerChord(musicAmp, E2, next, STEP * 0.8, 0.09);
+          else powerChord(musicAmp, E2 + r.n, next, STEP * r.len * 0.95, 0.11);
         }
-        if (beat === 0 || beat === 3 || beat === 4) note(BASS[bar], next, 0.32, 'sine', 0.08);
-        if (beat === 6) note(BASS[bar] + 12, next, 0.18, 'sine', 0.05);
-        if (beat === 2 || beat === 6) for (const c of CHORDS[bar]) note(c, next, 0.16, 'triangle', 0.016);
+        if (pass % 2 === 1) {
+          const l = lead[bar][s];
+          if (l) leadNote(E4 + l.n, next, STEP * l.len * 0.95);
+        }
+        const d = DRUMS[bar][s];
+        if (d === 'k' || d === 'C') kick(musicBus, next, 0.5);
+        if (d === 's') { snare(musicBus, next, 0.22); kick(musicBus, next, 0.3); }
+        if (d === 'C') noise(musicBus, next, 1.4, 0.07, 'highpass', 5000);
+        if (s % 2 === 0 && d !== 'C') noise(musicBus, next, 0.035, 0.035, 'highpass', 8000); // hi-hat
         next += STEP;
         step++;
       }
@@ -258,6 +380,7 @@
       start() {
         if (timer || !actx) return;
         next = actx.currentTime + 0.1;
+        step = 0;
         timer = setInterval(tick, 60);
         tick();
       },
@@ -265,16 +388,6 @@
     };
   })();
 
-  const sfx = {
-    swat: () => tone(480, 170, 0.08, 'triangle', 0.07),
-    catch: (n) => { const f = 520 * Math.pow(1.06, Math.min(n, 14)); tone(f, f * 1.5, 0.12, 'square', 0.06); },
-    sting: () => { tone(260, 120, 0.35, 'sawtooth', 0.1); tone(180, 90, 0.35, 'square', 0.05, 0.05); },
-    escape: () => tone(330, 150, 0.25, 'sine', 0.1),
-    start: () => { tone(523, 523, 0.1, 'square', 0.05); tone(784, 784, 0.16, 'square', 0.05, 0.1); },
-    power: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, f * 1.01, 0.12, 'square', 0.06, i * 0.07)); },
-    yum: () => { tone(392, 523, 0.12, 'triangle', 0.1); tone(523, 784, 0.18, 'triangle', 0.1, 0.12); },
-    over: () => { tone(440, 220, 0.3, 'triangle', 0.1); tone(330, 165, 0.4, 'triangle', 0.1, 0.3); tone(220, 110, 0.6, 'triangle', 0.1, 0.7); },
-  };
 
   // ---------- Layout ----------
   const bg = document.createElement('canvas');
@@ -314,165 +427,206 @@
     buildBackground();
   }
 
+  // A seeded random generator, so the floor's cracks are the same every time it's redrawn.
+  function seeded(seed) {
+    return () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  }
+
   function buildBackground() {
     bg.width = canvas.width;
     bg.height = canvas.height;
     const b = bg.getContext('2d');
     b.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const rnd = seeded(666);
 
-    // Wooden floor planks
-    const pw = 110 * S;
-    for (let i = 0, x = 0; x < W; i++, x += pw) {
-      b.fillStyle = i % 2 ? '#b47a46' : '#a86f3d';
-      b.fillRect(x, 0, pw, H);
-      b.strokeStyle = 'rgba(80, 45, 20, 0.16)';
-      b.lineWidth = 1;
-      for (let k = 0; k < 4; k++) {
-        const gx = x + pw * (0.18 + 0.21 * k);
-        b.beginPath();
-        b.moveTo(gx, 0);
-        for (let yy = 0; yy <= H; yy += 30) b.lineTo(gx + Math.sin(yy * 0.012 + i * 1.7 + k) * 4, yy);
-        b.stroke();
-      }
-      b.strokeStyle = 'rgba(60, 30, 10, 0.4)';
-      b.lineWidth = 2;
-      b.beginPath(); b.moveTo(x, 0); b.lineTo(x, H); b.stroke();
-      let y = ((i * 137) % 260) * S;
-      while (y < H) {
-        b.beginPath(); b.moveTo(x, y); b.lineTo(x + pw, y); b.stroke();
-        y += (330 + (i % 3) * 70) * S;
-      }
-    }
-
-    drawDamaskRug(b);
-
-    // Soft vignette
-    const g = b.createRadialGradient(W / 2, H * 0.55, Math.min(W, H) * 0.3, W / 2, H * 0.55, Math.max(W, H) * 0.8);
-    g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(1, 'rgba(25,12,3,0.55)');
-    b.fillStyle = g;
+    // Base: near-black scorched rock
+    b.fillStyle = '#120b0a';
     b.fillRect(0, 0, W, H);
-  }
 
-  // ---------- Blue damask rug ----------
-  // One ornate, mirror-image damask flourish, centered at (0, 0), about 60 wide and 90 tall.
-  function damaskMotif(c, fill, line) {
-    c.fillStyle = fill;
-    c.strokeStyle = line;
-    c.lineWidth = 1.4;
-    for (const side of [-1, 1]) {
-      c.save();
-      c.scale(side, 1);
-      // big teardrop body
-      c.beginPath();
-      c.moveTo(0, -30);
-      c.bezierCurveTo(14, -20, 22, 4, 0, 30);
-      c.lineTo(0, -30);
-      c.fill();
-      // outer scrolls curling out from the waist
-      c.beginPath();
-      c.moveTo(2, 8);
-      c.bezierCurveTo(16, 20, 32, 14, 30, -2);
-      c.bezierCurveTo(29, -12, 18, -12, 19, -4);
-      c.bezierCurveTo(20, 2, 26, 2, 25, -3);
-      c.stroke();
-      c.beginPath();
-      c.moveTo(2, -12);
-      c.bezierCurveTo(14, -24, 28, -26, 30, -38);
-      c.bezierCurveTo(31, -44, 24, -46, 22, -41);
-      c.stroke();
-      // leaves
-      c.beginPath();
-      c.moveTo(0, 30);
-      c.quadraticCurveTo(16, 34, 20, 46);
-      c.quadraticCurveTo(6, 44, 0, 30);
-      c.fill();
-      c.beginPath();
-      c.moveTo(4, -2);
-      c.quadraticCurveTo(26, -6, 34, 10);
-      c.quadraticCurveTo(18, 12, 4, -2);
-      c.fill();
-      // little petals on top
-      c.beginPath();
-      c.moveTo(0, -30);
-      c.quadraticCurveTo(9, -40, 6, -50);
-      c.quadraticCurveTo(0, -42, 0, -30);
-      c.fill();
-      c.restore();
+    // Basalt flagstones in offset rows, split by glowing seams of lava
+    const sw = 150 * S, sh = 105 * S, gap = 5 * S;
+    const slabs = [];
+    for (let row = 0, y = -sh * 0.3; y < H + sh; row++, y += sh) {
+      const off = (row % 2) * sw * 0.5 - sw * 0.25;
+      for (let x = off - sw; x < W + sw; x += sw) {
+        const jx = (rnd() - 0.5) * 10 * S, jy = (rnd() - 0.5) * 8 * S;
+        slabs.push({ x: x + jx, y: y + jy, w: sw - gap + (rnd() - 0.5) * 14 * S, h: sh - gap + (rnd() - 0.5) * 10 * S, shade: rnd() });
+      }
     }
-    // center stem and buds
-    c.beginPath(); c.moveTo(0, 30); c.lineTo(0, 44); c.stroke();
-    c.beginPath(); c.ellipse(0, 47, 3.5, 4.5, 0, 0, Math.PI * 2); c.fill();
-    c.beginPath(); c.ellipse(0, -54, 3, 4, 0, 0, Math.PI * 2); c.fill();
-  }
-
-  function drawDamaskRug(b) {
-    const cx = W / 2;
-    const cy = (laneTop + laneBot) / 2 + 30 * SY;
-    const rw = Math.min(W * 0.92, 900 * S);
-    const rh = Math.min(H * 0.9, 560 * SY);
-    const x = cx - rw / 2, y = cy - rh / 2;
-    const BASE = '#27497e', MOTIF = '#3f68a8', MOTIF_LINE = '#5b83c2', DEEP = '#1a3360';
-
-    // repeating damask tile (half-drop layout: one whole motif plus four quarter motifs at the corners)
-    const tw = 120 * S, th = 170 * S;
-    const tile = document.createElement('canvas');
-    tile.width = Math.max(1, Math.round(tw * DPR));
-    tile.height = Math.max(1, Math.round(th * DPR));
-    const t = tile.getContext('2d');
-    t.setTransform(DPR, 0, 0, DPR, 0, 0);
-    t.fillStyle = BASE;
-    t.fillRect(0, 0, tw, th);
-    for (const [mx, my] of [[tw / 2, th / 2], [0, 0], [tw, 0], [0, th], [tw, th]]) {
-      t.save();
-      t.translate(mx, my);
-      t.scale(S, S);
-      damaskMotif(t, MOTIF, MOTIF_LINE);
-      // small inner cut-out so the motif looks layered
-      t.fillStyle = BASE;
-      t.beginPath(); t.ellipse(0, 2, 4.5, 12, 0, 0, Math.PI * 2); t.fill();
-      t.restore();
-    }
-
-    // shadow, fringe, body, border
-    b.fillStyle = 'rgba(0,0,0,0.25)';
-    roundRectPath(b, x + 8 * S, y + 12 * S, rw, rh, 10 * S);
-    b.fill();
-    b.strokeStyle = '#e9e1cc';
-    b.lineWidth = 2.5 * S;
-    b.lineCap = 'round';
-    for (let fx = x + 10 * S; fx < x + rw - 6 * S; fx += 9 * S) {
-      b.beginPath(); b.moveTo(fx, y); b.lineTo(fx + 1.5 * S, y - 14 * S); b.stroke();
-      b.beginPath(); b.moveTo(fx, y + rh); b.lineTo(fx - 1.5 * S, y + rh + 14 * S); b.stroke();
-    }
-    roundRectPath(b, x, y, rw, rh, 10 * S);
-    b.fillStyle = DEEP;
-    b.fill();
-
-    const inset = 26 * S;
+    // lava underneath shows through the gaps
     b.save();
-    roundRectPath(b, x + inset, y + inset, rw - inset * 2, rh - inset * 2, 6 * S);
-    b.clip();
-    const pat = b.createPattern(tile, 'repeat');
-    pat.setTransform(new DOMMatrix([1 / DPR, 0, 0, 1 / DPR, cx - tw / 2, cy - th / 2]));
-    b.fillStyle = pat;
-    b.fillRect(x, y, rw, rh);
+    b.fillStyle = '#ff4a12';
+    b.shadowColor = 'rgba(255, 80, 20, 0.9)';
+    b.shadowBlur = 14 * S;
+    for (const s of slabs) { roundRectPath(b, s.x - gap * 0.6, s.y - gap * 0.6, s.w + gap * 1.2, s.h + gap * 1.2, 6 * S); b.fill(); }
+    b.restore();
+    for (const s of slabs) {
+      const l = 10 + Math.floor(s.shade * 9);
+      const g = b.createLinearGradient(s.x, s.y, s.x + s.w * 0.4, s.y + s.h);
+      g.addColorStop(0, `rgb(${l + 22}, ${l + 12}, ${l + 10})`);
+      g.addColorStop(1, `rgb(${l + 6}, ${l}, ${l})`);
+      roundRectPath(b, s.x, s.y, s.w, s.h, 7 * S);
+      b.fillStyle = g;
+      b.fill();
+      b.strokeStyle = 'rgba(0,0,0,0.75)';
+      b.lineWidth = 2 * S;
+      b.stroke();
+      // a lit top edge, as if the lava is glowing up onto it
+      b.strokeStyle = 'rgba(255, 110, 40, 0.18)';
+      b.lineWidth = 1.5 * S;
+      b.beginPath(); b.moveTo(s.x + 6 * S, s.y + s.h - 1.5 * S); b.lineTo(s.x + s.w - 6 * S, s.y + s.h - 1.5 * S); b.stroke();
+    }
+    // grit: pits and specks on the stone
+    for (let i = 0; i < (W * H) / (500 * S); i++) {
+      b.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.35)' : 'rgba(255,220,200,0.04)';
+      b.fillRect(rnd() * W, rnd() * H, (1 + rnd() * 2) * S, (1 + rnd() * 2) * S);
+    }
+    // glowing cracks splitting some slabs
+    b.save();
+    b.lineCap = 'round';
+    b.lineJoin = 'round';
+    for (const s of slabs) {
+      if (rnd() > 0.45) continue;
+      let x = s.x + rnd() * s.w, y = s.y + (rnd() < 0.5 ? 0 : s.h);
+      const dir = y > s.y + 1 ? -1 : 1;
+      b.beginPath();
+      b.moveTo(x, y);
+      const n = 3 + Math.floor(rnd() * 4);
+      for (let k = 0; k < n; k++) {
+        x += (rnd() - 0.5) * 34 * S;
+        y += dir * (s.h / n) * (0.7 + rnd() * 0.5);
+        b.lineTo(Math.min(s.x + s.w, Math.max(s.x, x)), y);
+      }
+      b.shadowColor = 'rgba(255, 90, 20, 0.9)';
+      b.shadowBlur = 10 * S;
+      b.strokeStyle = '#ff5a1a';
+      b.lineWidth = 2.2 * S;
+      b.stroke();
+      b.shadowBlur = 0;
+      b.strokeStyle = '#ffd27a';
+      b.lineWidth = 0.8 * S;
+      b.stroke();
+    }
     b.restore();
 
-    // border: thin light lines with a little scalloped trim
-    b.strokeStyle = MOTIF_LINE;
+    drawSummoningCircle(b);
+
+    // Heavy vignette: black at the edges, a blood-red haze in between
+    const g = b.createRadialGradient(W / 2, H * 0.55, Math.min(W, H) * 0.25, W / 2, H * 0.55, Math.max(W, H) * 0.8);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.55, 'rgba(40,4,2,0.35)');
+    g.addColorStop(1, 'rgba(0,0,0,0.85)');
+    b.fillStyle = g;
+    b.fillRect(0, 0, W, H);
+    // the glow of the pit rising from below, where the paws come from
+    const lg = b.createLinearGradient(0, H, 0, H * 0.55);
+    lg.addColorStop(0, 'rgba(255, 70, 15, 0.35)');
+    lg.addColorStop(1, 'rgba(255, 70, 15, 0)');
+    b.fillStyle = lg;
+    b.fillRect(0, H * 0.55, W, H * 0.45);
+  }
+
+  // ---------- Summoning circle (where the rug used to be) ----------
+  function drawSummoningCircle(b) {
+    const cx = W / 2;
+    const cy = (laneTop + laneBot) / 2 + 30 * SY;
+    const rx = Math.min(W * 0.46, 450 * S);
+    const ry = Math.min(H * 0.45, 280 * SY);
+    const rnd = seeded(13);
+
+    // scorched dark ground inside the circle
+    b.save();
+    b.beginPath(); b.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    const sg = b.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry));
+    sg.addColorStop(0, 'rgba(40, 6, 4, 0.55)');
+    sg.addColorStop(1, 'rgba(0, 0, 0, 0.6)');
+    b.fillStyle = sg;
+    b.fill();
+    b.restore();
+
+    b.save();
+    b.lineCap = 'round';
+    b.lineJoin = 'round';
+    b.shadowColor = 'rgba(255, 40, 10, 0.9)';
+    b.shadowBlur = 12 * S;
+    b.strokeStyle = 'rgba(210, 30, 12, 0.75)';
+
+    // two rings, with a band of runes between them
+    b.lineWidth = 3 * S;
+    b.beginPath(); b.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); b.stroke();
     b.lineWidth = 2 * S;
-    roundRectPath(b, x + 8 * S, y + 8 * S, rw - 16 * S, rh - 16 * S, 8 * S); b.stroke();
-    roundRectPath(b, x + inset, y + inset, rw - inset * 2, rh - inset * 2, 6 * S); b.stroke();
-    b.fillStyle = MOTIF;
-    const step = 22 * S;
-    for (let bx = x + 20 * S; bx < x + rw - 14 * S; bx += step) {
-      b.beginPath(); b.ellipse(bx, y + 17 * S, 4 * S, 4 * S, 0, 0, Math.PI * 2); b.fill();
-      b.beginPath(); b.ellipse(bx, y + rh - 17 * S, 4 * S, 4 * S, 0, 0, Math.PI * 2); b.fill();
+    const ir = 0.86;
+    b.beginPath(); b.ellipse(cx, cy, rx * ir, ry * ir, 0, 0, Math.PI * 2); b.stroke();
+
+    const runes = Math.round(28 * Math.min(1, rx / (380 * S)) + 8);
+    const rr = (1 + ir) / 2;
+    b.lineWidth = 1.6 * S;
+    for (let i = 0; i < runes; i++) {
+      const a = (i / runes) * Math.PI * 2;
+      const px = cx + Math.cos(a) * rx * rr, py = cy + Math.sin(a) * ry * rr;
+      const h = Math.min(ry, rx) * (1 - ir) * 0.38;
+      b.save();
+      b.translate(px, py);
+      b.rotate(a + Math.PI / 2);
+      b.beginPath();
+      // each rune: a stave with two or three random strokes off it
+      b.moveTo(0, -h); b.lineTo(0, h);
+      const strokes = 2 + Math.floor(rnd() * 2);
+      for (let k = 0; k < strokes; k++) {
+        const y0 = (rnd() - 0.5) * h * 1.6;
+        const sd = rnd() < 0.5 ? -1 : 1;
+        b.moveTo(0, y0);
+        b.lineTo(sd * h * (0.5 + rnd() * 0.4), y0 + (rnd() - 0.5) * h);
+      }
+      b.stroke();
+      b.restore();
     }
-    for (let by = y + 20 * S + step; by < y + rh - 20 * S - step / 2; by += step) {
-      b.beginPath(); b.ellipse(x + 17 * S, by, 4 * S, 4 * S, 0, 0, Math.PI * 2); b.fill();
-      b.beginPath(); b.ellipse(x + rw - 17 * S, by, 4 * S, 4 * S, 0, 0, Math.PI * 2); b.fill();
+
+    // a five-pointed star inside the inner ring
+    b.lineWidth = 2.4 * S;
+    b.strokeStyle = 'rgba(230, 40, 14, 0.6)';
+    b.beginPath();
+    for (let k = 0; k <= 5; k++) {
+      const a = -Math.PI / 2 + ((k * 2) % 5) * (Math.PI * 2 / 5);
+      const px = cx + Math.cos(a) * rx * ir * 0.98, py = cy + Math.sin(a) * ry * ir * 0.98;
+      if (k === 0) b.moveTo(px, py); else b.lineTo(px, py);
+    }
+    b.stroke();
+
+    // candles at the five points: wax stubs with small flames
+    b.shadowBlur = 0;
+    for (let k = 0; k < 5; k++) {
+      const a = -Math.PI / 2 + k * (Math.PI * 2 / 5);
+      const px = cx + Math.cos(a) * rx * ir, py = cy + Math.sin(a) * ry * ir;
+      b.fillStyle = 'rgba(0,0,0,0.5)';
+      b.beginPath(); b.ellipse(px + 3 * S, py + 4 * S, 9 * S, 5 * S, 0, 0, Math.PI * 2); b.fill();
+      b.fillStyle = '#d8ccb6';
+      b.beginPath(); b.ellipse(px, py, 7 * S, 7 * S, 0, 0, Math.PI * 2); b.fill();
+      b.strokeStyle = '#6b5a4a';
+      b.lineWidth = 1.2 * S;
+      b.stroke();
+      const fg = b.createRadialGradient(px, py - 2 * S, 0, px, py - 2 * S, 24 * S);
+      fg.addColorStop(0, 'rgba(255, 220, 140, 0.9)');
+      fg.addColorStop(0.25, 'rgba(255, 120, 30, 0.45)');
+      fg.addColorStop(1, 'rgba(255, 60, 10, 0)');
+      b.fillStyle = fg;
+      b.beginPath(); b.ellipse(px, py - 2 * S, 24 * S, 24 * S, 0, 0, Math.PI * 2); b.fill();
+      b.fillStyle = '#fff1c0';
+      b.beginPath(); b.ellipse(px, py - 1 * S, 2.5 * S, 3.5 * S, 0, 0, Math.PI * 2); b.fill();
+    }
+    b.restore();
+
+    // a few dried blood spatters for grit
+    for (let i = 0; i < 6; i++) {
+      const a = rnd() * Math.PI * 2, d = 0.3 + rnd() * 0.9;
+      const px = cx + Math.cos(a) * rx * d, py = cy + Math.sin(a) * ry * d;
+      b.fillStyle = 'rgba(90, 6, 4, 0.45)';
+      const big = (6 + rnd() * 10) * S;
+      b.beginPath(); b.ellipse(px, py, big, big * 0.8, rnd() * 3, 0, Math.PI * 2); b.fill();
+      for (let k = 0; k < 6; k++) {
+        const sa = rnd() * Math.PI * 2, sd = big * (1.2 + rnd() * 1.6);
+        b.beginPath(); b.ellipse(px + Math.cos(sa) * sd, py + Math.sin(sa) * sd, (1 + rnd() * 2.5) * S, (1 + rnd() * 2.5) * S, 0, 0, Math.PI * 2); b.fill();
+      }
     }
   }
 
@@ -493,7 +647,6 @@
     p.t = 0;
     p.hit = false;
     p.flash = 0.25;
-    sfx.swat();
   }
 
   function updatePaw(p, dt) {
@@ -539,7 +692,6 @@
     objs = [];
     particles = [];
     floaters = [];
-    sfx.start();
     const d = DIFFS[diff];
     announce(`Get ready. Playing as ${CATS[catIndex].name} on ${d.name}. ${d.timer ? 'You have 2 minutes.' : 'You have 9 lives.'} Press 1 or left arrow for your left paw, 0 or right arrow for your right paw.`);
   }
@@ -553,7 +705,6 @@
       newBest = true;
       localStorage.setItem('keecatch-best-' + diff, String(best));
     }
-    sfx.over();
     showGameOver();
     const timesUp = DIFFS[diff].timer && lives > 0;
     announce(`${timesUp ? "Time's up" : 'Game over'}. You scored ${score} points.${newBest ? ' New best score!' : ''}`, true);
@@ -604,11 +755,11 @@
       label: null,
     });
     const o = objs[objs.length - 1];
-    const LABELS = { bee: "Bee: don't swat!", knuckles: 'Swat to grab: bee-proof!', snack: 'Snack: swat for +1 life' };
+    const LABELS = { bee: "Hellfire bee: don't swat!", knuckles: 'Swat to grab: bee-proof!', snack: 'Bone: swat for +1 life' };
     if (state === 'play' && LABELS[type] && !seenThisGame.has(type)) {
       seenThisGame.add(type);
       o.label = LABELS[type];
-      announce(type === 'bee' ? "Here comes a bee. Don't swat it!" : type === 'knuckles' ? 'Brass knuckles are coming. Swat them to be bee-proof.' : 'A snack is coming. Swat it for an extra life.');
+      announce(type === 'bee' ? "Here comes a hellfire bee. Don't swat it!" : type === 'knuckles' ? 'Spiked brass knuckles are coming. Swat them to be bee-proof.' : 'A bone is coming. Swat it for an extra life.');
     }
   }
 
@@ -634,19 +785,17 @@
   function caught(o) {
     if (o.type === 'knuckles') {
       immuneT = IMMUNE_T;
-      burst(o.x, o.y, ['#f5d77a', '#d4a637', '#ffffff'], 22, 320);
+      burst(o.x, o.y, ['#f5d77a', '#d4a637', '#ff6a1f', '#ffffff'], 22, 320);
       floater('Brass knuckles!', o.x, o.y - 30 * S, '#ffd166', 34);
       floater('Bees can\'t hurt you', o.x, o.y + 6 * S, '#fff1c2', 20);
-      sfx.power();
       announce('Bee-proof for 5 seconds!', true);
       return;
     }
     if (o.type === 'snack') {
       lives = Math.min(MAX_LIVES, lives + 1);
-      burst(o.x, o.y, ['#e8a24f', '#ffd9a0', '#ff9db0'], 18, 280);
-      floater('Yum! +1 life', o.x, o.y - 30 * S, '#ffd9e1', 32);
-      sfx.yum();
-      announce(`Yum! Extra life. ${lives} lives.`, true);
+      burst(o.x, o.y, ['#efe4d2', '#a3170b', '#7a3a20'], 18, 280);
+      floater('Feast! +1 life', o.x, o.y - 30 * S, '#ffb08a', 32);
+      announce(`Feast! Extra life. ${lives} lives.`, true);
       return;
     }
     if (o.def.bad && immuneT > 0) {
@@ -657,18 +806,16 @@
       score += pts;
       addShake(0.15);
       stats.caught += 1;
-      burst(o.x, o.y, ['#f6c445', '#222', '#f5d77a'], 18, 300);
-      floater('POW! +' + pts, o.x, o.y - 30 * S, '#ffd166', 36);
-      sfx.catch(combo);
+      burst(o.x, o.y, ['#ff8a1a', '#111', '#ffd166'], 18, 300);
+      floater('CRUSHED! +' + pts, o.x, o.y - 30 * S, '#ffd166', 36);
       return;
     }
     if (o.def.bad) {
       addShake(0.35);
       stats.stings += 1;
-      burst(o.x, o.y, ['#f6c445', '#222', '#ff6b6b'], 18, 300);
-      floater('OUCH!', o.x, o.y - 30 * S, '#ff7a7a', 40);
-      sfx.sting();
-      loseLife('Ouch, a bee sting');
+      burst(o.x, o.y, ['#ff8a1a', '#111', '#ff3b1f'], 18, 300);
+      floater('BURNED!', o.x, o.y - 30 * S, '#ff6a4a', 40);
+      loseLife('Burned by a hellfire bee');
       return;
     }
     combo += 1;
@@ -679,14 +826,13 @@
     const pts = o.def.pts * mult;
     score += pts;
     const colors = {
-      mouse: ['#c8c8d4', '#f2a7b5', '#ffffff'],
-      yarn: [o.color, '#ffffff'],
-      butterfly: [o.color, '#ffffff', '#ffe38a'],
-      fly: ['#444', '#9fd3ff', '#ffffff'],
+      mouse: ['#6b5a55', '#a3170b', '#ff3b1f', '#2a1a18'],
+      yarn: [o.color, '#efe4d2', '#ffd27a'],
+      butterfly: [o.color, '#1a0f12', '#ff4a3a'],
+      fly: ['#222', '#9aa58a', '#ff3b1f'],
     }[o.type];
     burst(o.x, o.y, colors);
-    floater('+' + pts, o.x, o.y - 30 * S, mult > 1 ? '#ffe066' : '#ffffff', mult > 1 ? 36 : 30);
-    sfx.catch(combo);
+    floater('+' + pts, o.x, o.y - 30 * S, mult > 1 ? '#ffb347' : '#fff1dc', mult > 1 ? 36 : 30);
   }
 
   function comboMult() { return Math.min(5, 1 + Math.floor(combo / 5)); }
@@ -701,10 +847,8 @@
 
     // Spawning: real game while playing, a gentle parade behind the landing page.
     if (state === 'play' && countdown > 0) {
-      const before = Math.ceil(countdown);
       countdown = Math.max(0, countdown - dt);
-      if (Math.ceil(countdown) !== before && countdown > 0) sfx.swat();
-      if (countdown === 0) { sfx.start(); announce('Go!'); }
+      if (countdown === 0) announce('Go!');
     }
     spawnT -= dt;
     if (spawnT <= 0 && !(state === 'play' && countdown > 0) && state !== 'landing') {
@@ -768,12 +912,11 @@
         stats.escaped += 1;
         const ex = o.dir > 0 ? W - 70 * S : 70 * S;
         if (DIFFS[diff].escapeHurts) {
-          floater('got away!', ex, o.y, '#ffb3a1', 26);
+          floater('escaped!', ex, o.y, '#ff8a6a', 26);
           addShake(0.15);
-          sfx.escape();
-          loseLife(`A ${o.type === 'yarn' ? 'yarn ball' : o.type} got away`);
+          loseLife(`A ${({ mouse: 'hell rat', yarn: 'burning skull', butterfly: 'bat', fly: 'fly' })[o.type] || o.type} got away`);
         } else {
-          floater('missed', ex, o.y, 'rgba(255, 240, 220, 0.8)', 20); // no penalty, but you can tell
+          floater('missed', ex, o.y, 'rgba(230, 210, 195, 0.85)', 20); // no penalty, but you can tell
         }
       }
     }
@@ -794,110 +937,212 @@
     shake = Math.max(0, shake - dt);
   }
 
-  // ---------- Drawing: things on the floor ----------
+  // ---------- Drawing: things that crawl out of the pit ----------
+  // Glowing eyes: a soft halo plus a hot center, used by every creature.
+  function glowEye(x, y, r, color) {
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = r * 4;
+    ell(x, y, r, r, color);
+    ctx.restore();
+    ell(x + r * 0.2, y - r * 0.2, r * 0.4, r * 0.4, '#fff3d0');
+  }
+
+  // Hell rat (the "mouse"): mangy, scarred, red eyes, bony tail.
   function drawMouse(o) {
     const wig = Math.sin(o.t * 14) * 8;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#d99a9a';
-    ctx.lineWidth = 3.5;
+    // segmented, bony tail
+    ctx.strokeStyle = '#2a1a18';
+    ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.moveTo(-26, 0);
-    ctx.bezierCurveTo(-45, wig, -58, -wig, -76, wig * 0.6);
+    ctx.bezierCurveTo(-45, wig, -58, -wig, -80, wig * 0.6);
     ctx.stroke();
-    // little feet
+    ctx.strokeStyle = '#b39a8c';
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([5, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // clawed feet
     const step = Math.sin(o.t * 22) * 4;
     for (const [fx, fy] of [[14, -15], [14, 15], [-14, -16], [-14, 16]]) {
-      ell(fx + (fy > 0 ? step : -step), fy, 5, 3.5, '#e8a9b4');
+      ell(fx + (fy > 0 ? step : -step), fy, 5.5, 3.5, '#8a6a64', '#1a0f0e', 1.2);
     }
-    ell(0, 0, 30, 19, '#8e8e9c', '#4a4a55', 2.5);
-    ell(-3, -4, 18, 8, 'rgba(255,255,255,0.15)');
-    ell(26, 0, 15, 12, '#8e8e9c', '#4a4a55', 2.5);
+    // body with ragged fur along the spine
+    ell(0, 0, 31, 19, '#4e423f', '#0d0606', 2.5);
+    ctx.fillStyle = '#2c2321';
+    ctx.beginPath();
+    ctx.moveTo(-24, -4);
+    for (let i = 0; i <= 8; i++) ctx.lineTo(-24 + i * 6, (i % 2 ? -10 : -3));
+    ctx.lineTo(24, 2);
+    ctx.lineTo(-24, 4);
+    ctx.closePath();
+    ctx.fill();
+    // a pink scar across the back
+    ctx.strokeStyle = '#b3534a';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-10, 8); ctx.lineTo(4, -6); ctx.stroke();
+    for (const k of [-6, -1, 4]) { ctx.beginPath(); ctx.moveTo(k - 4, 1 - k * 0.6); ctx.lineTo(k + 2, 5 - k * 0.6); ctx.stroke(); }
+    // head
+    ell(26, 0, 16, 12, '#4e423f', '#0d0606', 2.5);
     for (const sy of [-1, 1]) {
-      ell(19, 12 * sy, 8.5, 8.5, '#8e8e9c', '#4a4a55', 2);
-      ell(19, 12 * sy, 5, 5, '#f2a7b5');
-      ell(32, 5 * sy, 2.3, 2.3, '#111');
+      // ears: one torn
+      ell(18, 13 * sy, 8.5, 8.5, '#4e423f', '#0d0606', 2);
+      ell(18, 13 * sy, 4.5, 4.5, '#7a3a3a');
+      glowEye(31, 5 * sy, 2.6, '#ff2a1a');
     }
-    ell(41, 0, 3.2, 3.2, '#f28ca0');
-    ctx.strokeStyle = 'rgba(40,40,40,0.6)';
+    ctx.fillStyle = '#120b0a'; // the torn notch
+    ctx.beginPath(); ctx.moveTo(14, -21); ctx.lineTo(19, -15); ctx.lineTo(23, -22); ctx.closePath(); ctx.fill();
+    ell(42, 0, 3.2, 3.2, '#8a3a3a');
+    // two yellow fangs
+    ctx.fillStyle = '#e6d6a8';
+    for (const sy of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(38, 1.5 * sy); ctx.lineTo(44, 2.5 * sy); ctx.lineTo(39, 4 * sy); ctx.closePath(); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(200, 180, 170, 0.5)';
     ctx.lineWidth = 1;
     for (const sy of [-1, 1]) {
-      ctx.beginPath(); ctx.moveTo(38, 2 * sy); ctx.lineTo(50, 9 * sy); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(38, 3 * sy); ctx.lineTo(48, 14 * sy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(38, 2 * sy); ctx.lineTo(51, 9 * sy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(38, 3 * sy); ctx.lineTo(48, 15 * sy); ctx.stroke();
     }
   }
 
+  // Burning skull (the "yarn ball"): flames stream out behind it, colored by o.color.
   function drawYarn(o) {
-    const r = 27;
-    // loose strand trailing behind
-    ctx.strokeStyle = o.color;
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-r + 4, 8);
-    ctx.bezierCurveTo(-r - 20, 24, -r - 30, -6 + Math.sin(o.t * 4) * 6, -r - 60, 12);
-    ctx.stroke();
-    ell(0, 0, r, r, o.color, 'rgba(0,0,0,0.45)', 2.5);
+    const r = 24;
+    // flames trailing behind
     ctx.save();
-    ctx.beginPath(); ctx.arc(0, 0, r - 1, 0, Math.PI * 2); ctx.clip();
-    ctx.rotate(o.x / (o.r || 1));
-    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
-    ctx.lineWidth = 2;
-    for (let i = -3; i <= 3; i++) {
-      ctx.beginPath(); ctx.ellipse(i * 8, 0, 7, r + 6, 0.5, 0, Math.PI * 2); ctx.stroke();
-    }
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    for (let i = -2; i <= 2; i++) {
-      ctx.beginPath(); ctx.ellipse(0, i * 9, r + 6, 6, -0.4, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 7; i++) {
+      const f = (o.t * 3 + i * 0.37) % 1;
+      const fx = -r * 0.3 - f * 52;
+      const fy = Math.sin(o.t * 9 + i * 1.7) * 7 * f - 4;
+      const fr = (1 - f) * 16 + 5;
+      ctx.globalAlpha = (1 - f) * 0.75;
+      ell(fx, fy, fr * 1.3, fr, o.color);
+      ctx.globalAlpha = (1 - f) * 0.6;
+      ell(fx + 4, fy, fr * 0.6, fr * 0.45, '#ffe9a8');
     }
     ctx.restore();
-    ell(-8, -9, 7, 4, 'rgba(255,255,255,0.3)');
+    // halo
+    ctx.save();
+    ctx.shadowColor = o.color;
+    ctx.shadowBlur = 22;
+    // cranium and jaw
+    ell(-2, -3, r, r * 0.92, '#e9dcc4', '#2a1d16', 2.5);
+    ctx.restore();
+    ell(-2, -3, r, r * 0.92, null, '#2a1d16', 2.5);
+    roundRectPath(ctx, 4, 6, 20, 15, 5);
+    ctx.fillStyle = '#d6c6aa';
+    ctx.fill();
+    ctx.strokeStyle = '#2a1d16';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // teeth
+    ctx.strokeStyle = '#3a2a20';
+    ctx.lineWidth = 1.3;
+    for (const tx of [9, 13.5, 18]) { ctx.beginPath(); ctx.moveTo(tx, 10); ctx.lineTo(tx, 20); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(5, 14); ctx.lineTo(23, 14); ctx.stroke();
+    // cracks
+    ctx.beginPath(); ctx.moveTo(-14, -20); ctx.lineTo(-8, -12); ctx.lineTo(-12, -5); ctx.stroke();
+    // eye sockets with fire inside, and the nose
+    for (const sy of [-1, 1]) {
+      ell(10, -3 + 8 * sy, 6.5, 6, '#0d0606');
+      glowEye(11, -3 + 8 * sy, 2.2, o.color);
+    }
+    ctx.fillStyle = '#0d0606';
+    ctx.beginPath(); ctx.moveTo(20, -3); ctx.lineTo(16, -6); ctx.lineTo(16, 0); ctx.closePath(); ctx.fill();
   }
 
+  // Bat (the "butterfly"): leathery wings with scalloped edges.
   function drawButterfly(o) {
-    const flap = 0.2 + 0.8 * Math.abs(Math.sin(o.t * 9));
+    ctx.save();
+    ctx.scale(1.3, 1.3); // bats read best a bit bigger than the butterflies were
+    const flap = 0.3 + 0.7 * Math.abs(Math.sin(o.t * 9));
     for (const sy of [-1, 1]) {
       ctx.save();
       ctx.scale(1, sy * flap);
-      ell(6, -15, 13, 15, o.color, 'rgba(0,0,0,0.5)', 2);
-      ell(-9, -12, 10, 11, o.color, 'rgba(0,0,0,0.5)', 2);
-      ell(8, -18, 4, 4, 'rgba(255,255,255,0.75)');
-      ell(-9, -14, 3, 3, 'rgba(0,0,0,0.35)');
+      ctx.beginPath();
+      ctx.moveTo(8, -3);
+      ctx.quadraticCurveTo(14, -24, 4, -36);
+      // scalloped trailing edge, from the wing tip back to the body
+      ctx.quadraticCurveTo(-2, -24, -8, -28);
+      ctx.quadraticCurveTo(-11, -17, -18, -20);
+      ctx.quadraticCurveTo(-18, -9, -24, -8);
+      ctx.lineTo(-8, -3);
+      ctx.closePath();
+      ctx.fillStyle = o.color;
+      ctx.fill();
+      ctx.strokeStyle = '#e07a6a';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      // finger bones
+      ctx.strokeStyle = 'rgba(15, 5, 5, 0.75)';
+      ctx.lineWidth = 1.4;
+      for (const [ex, ey] of [[4, -36], [-8, -28], [-18, -20]]) {
+        ctx.beginPath(); ctx.moveTo(6, -6); ctx.lineTo(ex, ey); ctx.stroke();
+      }
       ctx.restore();
     }
-    ell(0, 0, 15, 3.6, '#2b2b2b');
-    ctx.strokeStyle = '#2b2b2b';
-    ctx.lineWidth = 1.5;
+    // body, ears, eyes, fangs
+    ell(0, 0, 13, 7, '#1d1414', '#e07a6a', 1.2);
+    ell(12, 0, 6.5, 6, '#1d1414');
+    ctx.fillStyle = '#1d1414';
     for (const sy of [-1, 1]) {
-      ctx.beginPath(); ctx.moveTo(14, 0); ctx.quadraticCurveTo(22, 2 * sy, 25, 8 * sy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(12, 3 * sy); ctx.lineTo(10, 11 * sy); ctx.lineTo(15, 5 * sy); ctx.closePath(); ctx.fill();
+      glowEye(15, 2.6 * sy, 1.5, '#ff2a1a');
     }
+    ctx.fillStyle = '#f2ead8';
+    ctx.beginPath(); ctx.moveTo(17.5, -1.5); ctx.lineTo(21, -0.8); ctx.lineTo(17.5, 0); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(17.5, 1.5); ctx.lineTo(21, 0.8); ctx.lineTo(17.5, 0); ctx.closePath(); ctx.fill();
+    ctx.restore();
   }
 
+  // Fly: fat carrion fly with a green-black sheen and red eyes.
   function drawFly(o) {
     const flap = 0.4 + 0.6 * Math.abs(Math.sin(o.t * 40));
-    for (const sy of [-1, 1]) ell(-3, 9 * sy * flap, 10, 5, 'rgba(200,225,255,0.6)', 'rgba(80,100,120,0.5)', 1);
-    ell(0, 0, 10, 6, '#262626');
-    ell(9, 0, 5.5, 5.5, '#333');
-    ell(11, -3.5, 2.6, 2.6, '#c0392b');
-    ell(11, 3.5, 2.6, 2.6, '#c0392b');
+    for (const sy of [-1, 1]) ell(-3, 9 * sy * flap, 11, 5, 'rgba(190,200,170,0.45)', 'rgba(160,180,140,0.7)', 1);
+    ell(0, 0, 10.5, 6.5, '#1f2a1a', '#8fa77a', 1.2);
+    ell(-3, -2, 5, 2, 'rgba(160, 220, 120, 0.35)');
+    ell(9, 0, 5.5, 5.5, '#1a1a14', '#8fa77a', 1);
+    glowEye(11, -3.5, 2.6, '#ff2a1a');
+    glowEye(11, 3.5, 2.6, '#ff2a1a');
   }
 
+  // Hellfire bee: molten orange with black bands, little horns and a burning stinger.
   function drawBee(o) {
     const flap = 0.4 + 0.6 * Math.abs(Math.sin(o.t * 32));
-    for (const sy of [-1, 1]) ell(-2, 14 * sy * flap, 13, 8, 'rgba(225,240,255,0.7)', 'rgba(80,100,120,0.6)', 1.2);
-    // stinger
-    ctx.fillStyle = '#222';
-    ctx.beginPath(); ctx.moveTo(-19, -3); ctx.lineTo(-28, 0); ctx.lineTo(-19, 3); ctx.closePath(); ctx.fill();
-    ell(0, 0, 21, 14, '#f6c445');
+    // fiery aura so it reads as danger
+    ctx.save();
+    ctx.globalAlpha = 0.35 + 0.15 * Math.sin(o.t * 10);
+    ell(0, 0, 32, 23, '#ff3b1f');
+    ctx.restore();
+    for (const sy of [-1, 1]) ell(-2, 14 * sy * flap, 13, 8, 'rgba(255,170,90,0.55)', 'rgba(255,90,30,0.8)', 1.2);
+    ctx.fillStyle = '#0d0606';
+    ctx.beginPath(); ctx.moveTo(-19, -3.5); ctx.lineTo(-31, 0); ctx.lineTo(-19, 3.5); ctx.closePath(); ctx.fill();
+    ell(-31, 0, 2.6, 2.6, '#ffd27a');
+    ctx.save();
+    ctx.shadowColor = '#ff6a1f';
+    ctx.shadowBlur = 14;
+    ell(0, 0, 21, 14, '#ff8a1a');
+    ctx.restore();
     ctx.save();
     ctx.beginPath(); ctx.ellipse(0, 0, 21, 14, 0, 0, Math.PI * 2); ctx.clip();
-    ctx.fillStyle = '#222';
-    ctx.fillRect(-13, -15, 6, 30);
-    ctx.fillRect(-1, -15, 6, 30);
+    ctx.fillStyle = '#120808';
+    ctx.fillRect(-14, -15, 6, 30);
+    ctx.fillRect(-2, -15, 6, 30);
+    ell(4, -6, 12, 3.5, 'rgba(255, 240, 170, 0.45)');
     ctx.restore();
-    ell(0, 0, 21, 14, null, '#222', 2);
-    ell(20, 0, 9, 9, '#2a2a2a');
-    ell(24, -4, 2.4, 2.4, '#fff');
-    ell(24, 4, 2.4, 2.4, '#fff');
+    ell(0, 0, 21, 14, null, '#120808', 2);
+    ell(20, 0, 9, 9, '#1a0d0d');
+    // horns
+    ctx.fillStyle = '#d8ccb6';
+    for (const sy of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(19, 5 * sy); ctx.quadraticCurveTo(26, 14 * sy, 31, 13 * sy); ctx.lineTo(23, 7 * sy); ctx.closePath(); ctx.fill();
+    }
+    glowEye(25, -3.5, 2.2, '#ffd23a');
+    glowEye(25, 3.5, 2.2, '#ffd23a');
   }
 
   // Pickups pulse with a glow so they stand out.
@@ -907,7 +1152,7 @@
     const a = 0.4 + 0.6 * pulse;
     ctx.save();
     ctx.globalAlpha = a;
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#fff3d0';
     for (const [sx, sy, s] of [[30, -24, 6], [-32, 18, 4.5]]) {
       ctx.beginPath();
       ctx.moveTo(sx, sy - s); ctx.lineTo(sx + s * 0.3, sy - s * 0.3); ctx.lineTo(sx + s, sy);
@@ -919,8 +1164,9 @@
     ctx.restore();
   }
 
+  // Spiked brass knuckles.
   function drawKnuckles(o) {
-    pickupGlow(o, 'rgba(255, 215, 90, 0.25)');
+    pickupGlow(o, 'rgba(255, 190, 70, 0.3)');
     // grip
     ctx.beginPath();
     ctx.moveTo(-30, 6);
@@ -929,22 +1175,29 @@
     ctx.quadraticCurveTo(0, 31, -22, 23);
     ctx.quadraticCurveTo(-35, 15, -30, 6);
     ctx.closePath();
-    ctx.fillStyle = '#d4a637';
+    ctx.fillStyle = '#c99a2e';
     ctx.fill();
-    ctx.strokeStyle = '#6e500f';
+    ctx.strokeStyle = '#3a2a08';
     ctx.lineWidth = 2;
     ctx.stroke();
     ell(0, 16, 16, 3, 'rgba(255,240,180,0.45)');
-    // four finger rings
     for (let i = 0; i < 4; i++) {
       const x = -21 + i * 14;
+      // a spike on top of each ring
+      ctx.beginPath();
+      ctx.moveTo(x - 4.5, -14); ctx.lineTo(x, -27); ctx.lineTo(x + 4.5, -14); ctx.closePath();
+      ctx.fillStyle = '#e8ecef';
+      ctx.fill();
+      ctx.strokeStyle = '#2a2a30';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
       ctx.beginPath();
       ctx.arc(x, -7, 8.5, 0, Math.PI * 2);
       ctx.lineWidth = 7;
-      ctx.strokeStyle = '#6e500f';
+      ctx.strokeStyle = '#3a2a08';
       ctx.stroke();
       ctx.lineWidth = 4.5;
-      ctx.strokeStyle = '#e6bd4f';
+      ctx.strokeStyle = '#e0b445';
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(x, -7, 8.5, Math.PI * 1.1, Math.PI * 1.6);
@@ -954,28 +1207,35 @@
     }
   }
 
+  // Bone with meat on it (the "snack").
   function drawSnack(o) {
-    // a fish-shaped cat treat
-    pickupGlow(o, 'rgba(255, 170, 190, 0.25)');
-    ctx.beginPath();
-    ctx.moveTo(-14, 0);
-    ctx.lineTo(-32, -14);
-    ctx.quadraticCurveTo(-26, 0, -32, 14);
-    ctx.closePath();
-    ctx.fillStyle = '#d98a3a';
+    pickupGlow(o, 'rgba(255, 90, 60, 0.28)');
+    // bone knobs at each end
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) ell(sx * 27, sy * 5, 6, 6, '#efe4d2', '#3a2a20', 2);
+    }
+    roundRectPath(ctx, -27, -4.5, 54, 9, 4);
+    ctx.fillStyle = '#efe4d2';
     ctx.fill();
-    ctx.strokeStyle = '#7a4512';
+    ctx.strokeStyle = '#3a2a20';
     ctx.lineWidth = 2;
     ctx.stroke();
-    ell(2, 0, 22, 13, '#e8a24f', '#7a4512', 2);
-    ctx.strokeStyle = 'rgba(122, 69, 18, 0.55)';
+    // a hunk of raw meat in the middle
+    ctx.beginPath();
+    ctx.moveTo(-15, -6);
+    ctx.bezierCurveTo(-12, -17, 10, -16, 15, -8);
+    ctx.bezierCurveTo(19, 0, 14, 13, 2, 13);
+    ctx.bezierCurveTo(-10, 14, -18, 4, -15, -6);
+    ctx.closePath();
+    ctx.fillStyle = '#9a1c14';
+    ctx.fill();
+    ctx.strokeStyle = '#3a0805';
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 190, 170, 0.6)';
     ctx.lineWidth = 1.5;
-    for (const x of [-8, -1, 6]) {
-      ctx.beginPath(); ctx.arc(x, 0, 6, -Math.PI / 2.4, Math.PI / 2.4); ctx.stroke();
-    }
-    ell(14, -4, 2.6, 2.6, '#3a2210');
-    ctx.beginPath(); ctx.arc(18, 3, 3, 0.2, Math.PI * 0.8); ctx.stroke();
-    ell(-2, -6, 8, 3, 'rgba(255,255,255,0.3)');
+    ctx.beginPath(); ctx.moveTo(-8, -6); ctx.quadraticCurveTo(0, -2, 8, -8); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-6, 4); ctx.quadraticCurveTo(2, 7, 9, 2); ctx.stroke();
+    ell(-4, -9, 6, 2.5, 'rgba(255,255,255,0.25)');
   }
 
   const DRAWERS = { mouse: drawMouse, yarn: drawYarn, butterfly: drawButterfly, fly: drawFly, bee: drawBee, knuckles: drawKnuckles, snack: drawSnack };
@@ -984,7 +1244,7 @@
   function drawObject(o) {
     // shadow: flying things cast it further away
     const lift = FLIES[o.type] ? 22 * S : 5 * S;
-    ell(o.x + lift * 0.4, o.y + lift, o.r * 0.9, o.r * 0.4, 'rgba(0,0,0,0.2)');
+    ell(o.x + lift * 0.4, o.y + lift, o.r * 0.9, o.r * 0.4, 'rgba(0,0,0,0.5)');
     ctx.save();
     ctx.translate(o.x, o.y);
     ctx.scale(S * o.dir, S);
@@ -992,10 +1252,10 @@
     ctx.restore();
     if (o.label) {
       const ls = Math.max(15, 18 * S);
-      ctx.font = `bold ${ls}px ${FONT}`;
+      ctx.font = `bold ${ls}px ${UI_FONT}`;
       const half = ctx.measureText(o.label).width / 2 + 12;
       const lx = Math.min(W - half, Math.max(half, o.x)); // keep the label on screen while the thing walks in
-      text(o.label, lx, o.y - o.r - 26 * S, ls, o.def.bad ? '#ffb3a1' : '#ffe066');
+      text(o.label, lx, o.y - o.r - 26 * S, ls, o.def.bad ? '#ff8a6a' : '#ffcf6a');
     }
   }
 
@@ -1074,16 +1334,65 @@
     }
   }
 
+  // A studded leather wristband with steel spikes, worn by every cat. Heavy metal.
+  function drawSpikedCuff(aw, len, R) {
+    const cy = -len + R * 1.75, ch = R * 0.62;
+    const x0 = -aw / 2 - 3, w = aw + 6;
+    // spikes poking out of both sides
+    for (const side of [-1, 1]) {
+      for (const k of [-0.28, 0.28]) {
+        const y = cy + k * ch;
+        ctx.beginPath();
+        ctx.moveTo(side * (aw / 2 + 1), y - 6);
+        ctx.lineTo(side * (aw / 2 + 17), y);
+        ctx.lineTo(side * (aw / 2 + 1), y + 6);
+        ctx.closePath();
+        ctx.fillStyle = '#c9cfd4';
+        ctx.fill();
+        ctx.strokeStyle = '#101014';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(side * (aw / 2 + 2), y - 2); ctx.lineTo(side * (aw / 2 + 13), y); ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 1; ctx.stroke();
+      }
+    }
+    roundRectPath(ctx, x0, cy - ch / 2, w, ch, 5);
+    const g = ctx.createLinearGradient(0, cy - ch / 2, 0, cy + ch / 2);
+    g.addColorStop(0, '#2e2424');
+    g.addColorStop(1, '#0d0909');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // stitching and a row of pyramid studs
+    ctx.strokeStyle = 'rgba(180, 160, 150, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    for (const k of [-0.36, 0.36]) { ctx.beginPath(); ctx.moveTo(x0 + 3, cy + k * ch); ctx.lineTo(x0 + w - 3, cy + k * ch); ctx.stroke(); }
+    ctx.setLineDash([]);
+    const studs = 4;
+    for (let i = 0; i < studs; i++) {
+      const sx = x0 + (w * (i + 0.5)) / studs, s = ch * 0.2;
+      ctx.beginPath();
+      ctx.moveTo(sx, cy - s); ctx.lineTo(sx + s, cy); ctx.lineTo(sx, cy + s); ctx.lineTo(sx - s, cy); ctx.closePath();
+      ctx.fillStyle = '#b8bec4';
+      ctx.fill();
+      ctx.beginPath(); ctx.moveTo(sx, cy - s); ctx.lineTo(sx - s, cy); ctx.lineTo(sx, cy); ctx.closePath();
+      ctx.fillStyle = '#f2f5f7';
+      ctx.fill();
+    }
+  }
+
   // One cat leg and paw, pointing up, in "paw units": the paw is centered at (0, -len), R is its size.
   // ext (0 to 1) is how far the paw is swung out; claws show when it's out.
   function drawLimb(cat, len, R, ext, withShadow) {
     const aw = R * 1.55;
 
     if (withShadow) {
-      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
       roundRectPath(ctx, -aw / 2 + 10, -len + 4, aw, len + 80, aw / 2);
       ctx.fill();
-      ell(10, -len + 8, R * 1.1, R * 0.95, 'rgba(0,0,0,0.22)');
+      ell(10, -len + 8, R * 1.1, R * 0.95, 'rgba(0,0,0,0.45)');
     }
 
     if (cat.fluffy) drawArmTufts(cat, aw, len, R);
@@ -1101,16 +1410,18 @@
     ctx.lineWidth = 3;
     ctx.stroke();
 
+    drawSpikedCuff(aw, len, R);
+
     // claws come out when the paw is swatting
     const toes = [[-0.62, -0.55], [-0.22, -0.8], [0.22, -0.8], [0.62, -0.55]];
     const claw = Math.max(0, (ext - 0.35) / 0.65);
     if (claw > 0) {
-      ctx.fillStyle = '#fffaf0';
-      ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-      ctx.lineWidth = 1;
+      ctx.fillStyle = '#d7dde2'; // steel claws
+      ctx.strokeStyle = '#1a1a20';
+      ctx.lineWidth = 1.2;
       for (const [tx, ty] of toes) {
         const cx = tx * R, cy = -len + ty * R - R * 0.22;
-        const l = 13 * claw;
+        const l = 17 * claw;
         ctx.beginPath();
         ctx.moveTo(cx - 3.5, cy);
         ctx.quadraticCurveTo(cx + 1, cy - l * 0.7, cx + tx * 4, cy - l);
@@ -1181,9 +1492,11 @@
       const fade = immuneT < 1.5 && !reduceMotion ? 0.6 + 0.4 * Math.sin(clock * 7) : 1; // gently pulses when about to run out (about 1 a second)
       ctx.save();
       ctx.globalAlpha = 0.85 * fade;
-      ell(tip.x, tip.y - 4 * S, p.r * 1.35, p.r * 1.2, null, '#ffd166', 5 * S);
+      ctx.shadowColor = '#ff8a1a';
+      ctx.shadowBlur = 20 * S;
+      ell(tip.x, tip.y - 4 * S, p.r * 1.35, p.r * 1.2, null, '#ffb347', 5 * S);
       ctx.globalAlpha = 0.25 * fade;
-      ell(tip.x, tip.y - 4 * S, p.r * 1.35, p.r * 1.2, '#ffd166');
+      ell(tip.x, tip.y - 4 * S, p.r * 1.35, p.r * 1.2, '#ff8a1a');
       ctx.restore();
     }
 
@@ -1193,13 +1506,15 @@
     const bx = Math.min(W - br - 8, Math.max(br + 8, p.tipX0 + p.side * 92 * S)); // stay on screen
     const by = H - 46 * S;
     const lit = p.flash > 0;
-    ell(bx, by + 3, br, br, 'rgba(0,0,0,0.3)');
-    ell(bx, by, br, br, lit ? '#ffe066' : '#fff6e6', OUTLINE, 3);
+    ell(bx, by + 3, br, br, 'rgba(0,0,0,0.6)');
+    ell(bx, by, br, br, lit ? '#b3160b' : '#231b1a', lit ? '#ffb347' : '#8a7a72', 3);
     ctx.save();
-    ctx.font = `bold ${br * 1.15}px ${FONT}`;
+    ctx.font = `bold ${br * 1.2}px ${UI_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = OUTLINE;
+    ctx.shadowColor = 'rgba(255, 90, 20, 0.9)';
+    ctx.shadowBlur = lit ? 12 : 4;
+    ctx.fillStyle = '#fff1dc';
     ctx.fillText(p.label, bx, by + 1);
     ctx.restore();
   }
@@ -1215,18 +1530,18 @@
 
   function drawHUD() {
     const hs = Math.max(0.7, Math.min(1.25, W / 900));
-    text(String(score), W / 2, 40 * hs, 44 * hs, '#ffffff');
+    text(String(score), W / 2, 42 * hs, 50 * hs, '#fff1dc');
     if (combo >= 2) {
       const mult = comboMult();
-      text(`${combo} in a row${mult > 1 ? '  ×' + mult : ''}`, W / 2, 80 * hs, 20 * hs, mult > 1 ? '#ffe066' : '#ffe9c7');
+      text(`${combo} in a row${mult > 1 ? '  ×' + mult : ''}`, W / 2, 84 * hs, 20 * hs, mult > 1 ? '#ffb347' : '#e6d6c4');
     }
     const d = DIFFS[diff];
     if (d.timer) {
       // Easy: a countdown instead of lives
       const secs = Math.ceil(timeLeft);
       const clockStr = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
-      text(clockStr, 18 * hs, 34 * hs, 30 * hs, secs <= 10 ? '#ff8a7a' : '#ffffff', 'left');
-      text('time left', 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
+      text(clockStr, 18 * hs, 34 * hs, 30 * hs, secs <= 10 ? '#ff6a4a' : '#fff1dc', 'left');
+      text('time left', 18 * hs, 62 * hs, 15 * hs, '#e6d6c4', 'left');
     } else {
       const ps = 1.25 * hs;
       if (W >= 640) {
@@ -1234,30 +1549,53 @@
         for (let i = 0; i < MAX_LIVES; i++) {
           const x = 26 * hs + i * 24 * ps;
           pawPrint(x + 1.5, 32 * hs + 2, ps, 'rgba(0,0,0,0.35)');
-          pawPrint(x, 32 * hs, ps, i < lives ? '#ffd9e1' : 'rgba(255,255,255,0.18)');
+          pawPrint(x, 32 * hs, ps, i < lives ? '#ff4a1f' : 'rgba(255,255,255,0.14)');
         }
       } else {
         // narrow screens: one paw print and a number, so it never runs into the score
         pawPrint(30 * hs + 1.5, 32 * hs + 2, ps * 1.3, 'rgba(0,0,0,0.35)');
-        pawPrint(30 * hs, 32 * hs, ps * 1.3, '#ffd9e1');
-        text(`×${lives}`, 46 * hs, 34 * hs, 26 * hs, '#ffffff', 'left');
+        pawPrint(30 * hs, 32 * hs, ps * 1.3, '#ff4a1f');
+        text(`×${lives}`, 46 * hs, 34 * hs, 26 * hs, '#fff1dc', 'left');
       }
-      text('lives', 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
+      text('lives', 18 * hs, 62 * hs, 15 * hs, '#e6d6c4', 'left');
     }
-    text(`best ${best}`, W - 76, 32 * hs, 18 * hs, '#ffe9c7', 'right');
+    text(`best ${best}`, W - 76, 32 * hs, 18 * hs, '#e6d6c4', 'right');
     text(`${CATS[catIndex].name} · ${d.name}`, W - 76, 58 * hs, 15 * hs, d.color, 'right');
 
     // brass knuckles countdown
     if (immuneT > 0 && state === 'play') {
       const bw = 200 * hs, bh = 12 * hs, bx = W / 2 - bw / 2, by = 112 * hs;
-      text(`Bee-proof! ${immuneT.toFixed(1)}s`, W / 2, by - 14 * hs, 18 * hs, '#ffd166');
+      text(`Bee-proof! ${immuneT.toFixed(1)}s`, W / 2, by - 14 * hs, 18 * hs, '#ffb347');
       roundRectPath(ctx, bx, by, bw, bh, bh / 2);
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';
       ctx.fill();
       roundRectPath(ctx, bx, by, Math.max(bh, bw * (immuneT / IMMUNE_T)), bh, bh / 2);
-      ctx.fillStyle = '#ffd166';
+      ctx.fillStyle = '#ff8a1a';
       ctx.fill();
     }
+  }
+
+  // Embers drifting up from the pit, plus a slow pulse of lava light. Still with Reduce motion.
+  const embers = Array.from({ length: 34 }, (_, i) => ({ x: Math.random(), y: Math.random(), v: 0.03 + Math.random() * 0.06, s: 1 + Math.random() * 2.2, ph: i * 1.7 }));
+  function drawEmbers() {
+    const pulse = reduceMotion ? 0.5 : 0.5 + 0.5 * Math.sin(clock * 1.3);
+    const lg = ctx.createLinearGradient(0, H, 0, H * 0.6);
+    lg.addColorStop(0, `rgba(255, 70, 15, ${0.08 + 0.1 * pulse})`);
+    lg.addColorStop(1, 'rgba(255, 70, 15, 0)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(0, H * 0.6, W, H * 0.4);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const e of embers) {
+      const y = reduceMotion ? e.y : (e.y - clock * e.v) % 1;
+      const yy = (y < 0 ? y + 1 : y) * (H + 40) - 20;
+      const x = e.x * W + (reduceMotion ? 0 : Math.sin(clock * 0.9 + e.ph) * 18);
+      const a = 0.35 + 0.35 * Math.sin(clock * 3 + e.ph);
+      ctx.globalAlpha = Math.max(0.1, a) * Math.min(1, yy / (H * 0.3));
+      ell(x, yy, e.s * 2.6, e.s * 2.6, 'rgba(255, 70, 15, 0.35)');
+      ell(x, yy, e.s, e.s, '#ffc46a');
+    }
+    ctx.restore();
   }
 
   function draw() {
@@ -1268,6 +1606,7 @@
       ctx.translate(rand(-m, m), rand(-m, m));
     }
     ctx.drawImage(bg, 0, 0, W, H);
+    drawEmbers();
     for (const o of objs) drawObject(o);
     for (const p of paws) drawPaw(p);
     for (const pt of particles) {
@@ -1292,14 +1631,14 @@
       const n = Math.ceil(countdown / (COUNTDOWN_T / 3));
       const frac = (countdown / (COUNTDOWN_T / 3)) % 1;
       const size = (reduceMotion ? 110 : 90 + 40 * frac) * hs;
-      text(String(Math.min(3, n)), W / 2, cy, size, '#ffd166');
+      text(String(Math.min(3, n)), W / 2, cy, size, '#ff6a1f');
       if (isTouch) text('Tap left or right to swat', W / 2, cy + 90 * hs, 22 * hs, '#ffffff');
       else if (W < 640) {
         text('1 or ←  left paw', W / 2, cy + 86 * hs, 22 * hs, '#ffffff');
         text('0 or →  right paw', W / 2, cy + 116 * hs, 22 * hs, '#ffffff');
       } else text('1 or ←  left paw     ·     0 or →  right paw', W / 2, cy + 90 * hs, 22 * hs, '#ffffff');
     } else if (gameTime < 0.7) {
-      text('Go!', W / 2, cy, 110 * hs, '#8fe08a', 'center', 1 - gameTime / 0.7);
+      text('Shred!', W / 2, cy, 110 * hs, '#ffb347', 'center', 1 - gameTime / 0.7);
     }
   }
 
@@ -1422,7 +1761,6 @@
         el.addEventListener('click', () => {
           wakeAudio();
           setCat(i);
-          sfx.catch(4);
           announce(`${cat.name} selected.`);
         });
       }
@@ -1432,16 +1770,15 @@
       el.addEventListener('click', () => {
         wakeAudio();
         requestDiff(el.dataset.diff);
-        sfx.catch(2);
       });
     });
   }
 
   function buildLegend() {
     const groups = {
-      'legend-catch': [['mouse', 'Mouse', '10 points'], ['yarn', 'Yarn ball', '5 points'], ['butterfly', 'Butterfly', '15 points'], ['fly', 'Fly', '25 points, fast!']],
-      'legend-avoid': [['bee', 'Bee', 'Costs a life (Medium, Hard)']],
-      'legend-help': [['knuckles', 'Brass knuckles', '5 seconds bee-proof'], ['snack', 'Snack', '+1 life']],
+      'legend-catch': [['mouse', 'Hell rat', '10 points'], ['yarn', 'Burning skull', '5 points'], ['butterfly', 'Bat', '15 points'], ['fly', 'Fly', '25 points, fast!']],
+      'legend-avoid': [['bee', 'Hellfire bee', 'Costs a life (Medium, Hard)']],
+      'legend-help': [['knuckles', 'Spiked knuckles', '5 seconds bee-proof'], ['snack', 'Bone', '+1 life']],
     };
     for (const id in groups) {
       for (const [type, name, note] of groups[id]) {
@@ -1506,9 +1843,8 @@
     $('landing-best').textContent = best > 0 ? `Your best on ${DIFFS[diff].name}: ${best}` : '';
     $('play-cat').textContent = CATS[catIndex].name;
     $('btn-music').setAttribute('aria-checked', String(musicOn));
-    $('btn-sfx').setAttribute('aria-checked', String(sfxOn));
     $('btn-motion').setAttribute('aria-checked', String(reduceMotion));
-    // In a game the menu is just music, sound effects and Exit game. The rest lives on the home page.
+    // In a game the menu is just music and Exit game. The rest lives on the home page.
     const inGame = state === 'play' || state === 'over';
     show($('btn-home'), inGame);
     show($('menu-home-only'), !inGame);
@@ -1574,7 +1910,7 @@
   function showGameOver() {
     const timesUp = DIFFS[diff].timer && lives > 0;
     const free = !DIFFS[diff].escapeHurts;
-    $('over-title').textContent = timesUp ? "Time's up!" : 'Game over';
+    $('over-title').textContent = timesUp ? "Time's up!" : 'You died';
     $('over-score').textContent = score;
     $('over-best').textContent = newBest ? `New best on ${DIFFS[diff].name}!` : `Best on ${DIFFS[diff].name}: ${best}`;
     $('over-best').classList.toggle('new-best', newBest);
@@ -1582,7 +1918,7 @@
       `Caught <strong>${stats.caught}</strong>`,
       `Got away <strong>${stats.escaped}</strong>${free ? ' (free)' : ''}`,
     ];
-    if (DIFFS[diff].bees) items.push(`Bee stings <strong>${stats.stings}</strong>`);
+    if (DIFFS[diff].bees) items.push(`Burns <strong>${stats.stings}</strong>`);
     items.push(`Best streak <strong>${bestCombo}</strong>`);
     $('over-stats').innerHTML = items.map((t) => `<li>${t}</li>`).join('');
     // "Play again" waits a moment so a last swat doesn't skip this screen by accident
@@ -1605,7 +1941,6 @@
   }
   $('btn-resume').addEventListener('click', () => setPaused(false));
   $('btn-music').addEventListener('click', () => { wakeAudio(); setMusic(!musicOn); refreshUI(); });
-  $('btn-sfx').addEventListener('click', () => { wakeAudio(); setSfx(!sfxOn); refreshUI(); sfx.catch(3); });
   $('btn-motion').addEventListener('click', () => { setReduceMotion(!reduceMotion); refreshUI(); });
   $('btn-home').addEventListener('click', () => {
     if (state === 'play') askConfirm('Exit this game?', "You'll go back to the home page. Your score so far won't be saved.", 'Exit game', goLanding);
@@ -1624,7 +1959,7 @@
   $('btn-play').addEventListener('click', play);
   $('btn-again').addEventListener('click', play);
   $('btn-change').addEventListener('click', () => goLanding(true));
-  $('btn-start').addEventListener('click', () => { wakeAudio(); sfx.catch(3); openNewGame(); });
+  $('btn-start').addEventListener('click', () => { wakeAudio(); openNewGame(); });
   $('btn-settings').addEventListener('click', () => { wakeAudio(); openMenu(); });
   $('newgame-close').addEventListener('click', () => closeModal(screens.newgame));
   screens.landing.addEventListener('pointerdown', wakeAudio);
@@ -1690,7 +2025,7 @@
     const tip = $('load-tip');
     const pct = $('load-pct');
     const bar = $('load-bar');
-    const tips = ['Waking up the kitties…', 'Untangling the yarn…', 'Sharpening claws…', 'Ready, set, pounce!'];
+    const tips = ['Stoking the hellfire…', 'Tuning down to drop C…', 'Sharpening claws…', 'Ready, set, shred!'];
     const DURATION = 1400;
     const t0 = performance.now();
     document.body.classList.toggle('reduce-motion', reduceMotion);

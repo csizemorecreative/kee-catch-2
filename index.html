@@ -3,8 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Kee-Catch: a casual cat game. Swat mice, yarn, butterflies and flies with your paws.">
+  <meta name="description" content="Kee-Catch: a hellish heavy-metal cat game. Swat rats, burning skulls, bats and flies with your claws.">
   <title>Kee-Catch</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Metal+Mania&family=Barlow+Condensed:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -15,7 +18,6 @@
     <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
-    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.1A8.5 8.5 0 1 1 9.9 3.5a6.6 6.6 0 0 0 10.6 10.6Z"/></symbol>
     <symbol id="i-exit" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5Z" fill="currentColor"/></symbol>
@@ -43,7 +45,7 @@
         <div id="load-fill" class="load-fill"></div>
         <div id="load-ball" class="load-ball" aria-hidden="true"><span></span></div>
       </div>
-      <div class="load-meta"><span id="load-tip">Waking up the kitties…</span><span id="load-pct" aria-hidden="true">0%</span></div>
+      <div class="load-meta"><span id="load-tip">Stoking the hellfire…</span><span id="load-pct" aria-hidden="true">0%</span></div>
       <p class="load-skip">Click or press any key to skip</p>
     </div>
     <div class="load-prints" aria-hidden="true">
@@ -54,14 +56,13 @@
   <!-- Title screen: the first thing after loading -->
   <div id="landing" class="screen landing hidden">
     <div class="floaties" aria-hidden="true">
-      <span class="fl fl-yarn a"></span><span class="fl fl-yarn b"></span><span class="fl fl-yarn c"></span>
-      <span class="fl fl-print d"></span><span class="fl fl-print e"></span><span class="fl fl-print f"></span>
+      <span class="fl"></span><span class="fl"></span><span class="fl"></span><span class="fl"></span><span class="fl"></span><span class="fl"></span><span class="fl"></span><span class="fl"></span><span class="fl"></span><span class="fl"></span><span class="fl"></span><span class="fl"></span>
     </div>
     <main class="landing-card title-card">
       <h1 class="logo" aria-label="Kee-Catch">
         <span aria-hidden="true">K</span><span aria-hidden="true">e</span><span aria-hidden="true">e</span><span aria-hidden="true" class="dash">-</span><span aria-hidden="true">C</span><span aria-hidden="true">a</span><span aria-hidden="true">t</span><span aria-hidden="true">c</span><span aria-hidden="true">h</span>
       </h1>
-      <p class="tagline">Swat, pounce &amp; play! Catch everything that scurries past your paws.</p>
+      <p class="tagline">Swat, shred &amp; slay. Catch everything that crawls out of the pit.</p>
       <nav class="title-buttons" aria-label="Main menu">
         <button type="button" id="btn-start" class="play-btn" aria-haspopup="dialog">Start new game <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-paw"/></svg></button>
         <button type="button" class="title-btn" data-open-help aria-haspopup="dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-help"/></svg>How to play</button>
@@ -79,12 +80,12 @@
       </div>
 
       <section class="pick" aria-labelledby="pick-cat">
-        <h3 id="pick-cat"><span class="step" aria-hidden="true">1</span> Pick your kitty</h3>
+        <h3 id="pick-cat"><span class="step" aria-hidden="true">1</span> Choose your beast</h3>
         <div id="cat-grid" class="cat-grid" role="group" aria-labelledby="pick-cat"></div>
       </section>
 
       <section class="pick" aria-labelledby="pick-diff">
-        <h3 id="pick-diff"><span class="step" aria-hidden="true">2</span> Pick your challenge</h3>
+        <h3 id="pick-diff"><span class="step" aria-hidden="true">2</span> Choose your torment</h3>
         <div class="diff-row" role="group" aria-labelledby="pick-diff" aria-describedby="diff-desc">
           <button type="button" class="diff-btn easy" data-diff="easy"><svg class="icon face" aria-hidden="true" focusable="false"><use href="#i-cat-easy"/></svg>Easy</button>
           <button type="button" class="diff-btn medium" data-diff="medium"><svg class="icon face" aria-hidden="true" focusable="false"><use href="#i-cat-medium"/></svg>Medium</button>
@@ -93,7 +94,7 @@
         <p id="diff-desc" class="diff-desc" aria-live="polite"></p>
       </section>
 
-      <button type="button" id="btn-play" class="play-btn">Let's play, <span id="play-cat">Ruby</span>! <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-paw"/></svg></button>
+      <button type="button" id="btn-play" class="play-btn">Unleash <span id="play-cat">Ruby</span>! <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-paw"/></svg></button>
       <p id="landing-best" class="landing-best"></p>
     </div>
   </div>
@@ -110,12 +111,8 @@
         <span id="lbl-music"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-music"/></svg>Background music</span>
         <button type="button" id="btn-music" class="switch" role="switch" aria-checked="true" aria-label="Background music"><span></span></button>
       </div>
-      <div class="toggle-row">
-        <span id="lbl-sfx"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-bell"/></svg>Sound effects</span>
-        <button type="button" id="btn-sfx" class="switch" role="switch" aria-checked="true" aria-label="Sound effects"><span></span></button>
-      </div>
 
-      <!-- Only on the home page: during a game the menu is just sound, music and exit -->
+      <!-- Only on the home page: during a game the menu is just music and exit -->
       <div id="menu-home-only">
         <div class="toggle-row">
           <span id="lbl-motion"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-moon"/></svg>Reduce motion</span>
