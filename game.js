@@ -1046,13 +1046,25 @@
     ctx.beginPath(); ctx.moveTo(5, 14); ctx.lineTo(23, 14); ctx.stroke();
     // cracks
     ctx.beginPath(); ctx.moveTo(-14, -20); ctx.lineTo(-8, -12); ctx.lineTo(-12, -5); ctx.stroke();
-    // eye sockets with fire inside, and the nose
-    for (const sy of [-1, 1]) {
-      ell(10, -3 + 8 * sy, 6.5, 6, '#0d0606');
-      glowEye(11, -3 + 8 * sy, 2.2, o.color);
-    }
+    // seen in profile: one deep eye socket with fire inside, a heavy brow,
+    // a cheekbone ridge and the nasal cavity at the front
     ctx.fillStyle = '#0d0606';
-    ctx.beginPath(); ctx.moveTo(20, -3); ctx.lineTo(16, -6); ctx.lineTo(16, 0); ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, -9);
+    ctx.quadraticCurveTo(2, -17, 9, -16);
+    ctx.quadraticCurveTo(16, -15, 15, -7);
+    ctx.quadraticCurveTo(14, 0, 7, 0);
+    ctx.quadraticCurveTo(0, 0, 0, -9);
+    ctx.closePath();
+    ctx.fill();
+    glowEye(8.5, -8, 3, o.color);
+    ctx.strokeStyle = '#2a1d16';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(-3, -17); ctx.quadraticCurveTo(8, -22, 18, -15); ctx.stroke(); // brow
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(-6, 3); ctx.quadraticCurveTo(4, 6, 14, 3); ctx.stroke();      // cheekbone
+    ctx.fillStyle = '#0d0606';
+    ctx.beginPath(); ctx.moveTo(22, -1); ctx.lineTo(17, -6); ctx.lineTo(17, 3); ctx.closePath(); ctx.fill();
   }
 
   // Bat (the "butterfly"): leathery wings with scalloped edges.
