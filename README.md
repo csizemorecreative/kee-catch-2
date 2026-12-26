@@ -27,4 +27,10 @@ See [AUDIT.md](AUDIT.md) for the usability and WCAG 2.1 accessibility review and
 
 The game has heavy-metal background music (made in the browser, no audio files) and no sound effects.
 
-Open `index.html` in a web browser. There's nothing to install. The Metal Mania and Barlow Condensed fonts load from Google Fonts; offline, the game falls back to system fonts.
+Open `index.html` in a web browser. There's nothing to install. The Metal Mania and Barlow Condensed fonts are in `fonts/`, so they work offline.
+
+## Playing it as an app
+
+On a phone, open the game's web address and tap **Get the app** on the title screen. It goes on your home screen as **Kee-Catch 2**, opens full screen with no browser bars, and works offline after the first visit. The pieces are `manifest.webmanifest` (name, icons, full screen), `sw.js` (offline copy) and `icons/`. If you add a file the game needs, add it to the list in `sw.js` too.
+
+It shares a web address with the first Kee-Catch, so its app id, offline copy and saved scores all have their own names (`kee-catch-2`, `keecatch2`). Keep them different from the first game's, or the two will overwrite each other.
