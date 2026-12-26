@@ -1,3 +1,26 @@
+/* ---------- Fonts ---------- */
+/* Kept with the game (not loaded from Google) so the installed app looks right offline. */
+@font-face {
+  font-family: "Metal Mania"; font-weight: 400; font-display: swap;
+  src: url("fonts/metal-mania.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow Condensed"; font-weight: 500; font-display: swap;
+  src: url("fonts/barlow-condensed-500.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow Condensed"; font-weight: 600; font-display: swap;
+  src: url("fonts/barlow-condensed-600.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow Condensed"; font-weight: 700; font-display: swap;
+  src: url("fonts/barlow-condensed-700.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 /* ---------- Base ---------- */
 /* Hell / heavy-metal look: scorched iron, embers, bone and blood. */
 :root {
@@ -17,6 +40,11 @@
   --easy: #8fca5c;
   --medium: #f0a52a;
   --hard: #ff5a3a;
+  /* space taken by the notch, status bar and home bar when the game fills the whole screen */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
 }
 
 * { box-sizing: border-box; }
@@ -25,6 +53,8 @@ html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;    /* no pull-to-refresh in the middle of a game */
+  touch-action: manipulation;   /* no double-tap zoom */
   background: var(--pit);
   font-family: var(--font);
   font-weight: 600;
@@ -212,7 +242,7 @@ kbd {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 24px 14px 40px;
+  padding: calc(24px + var(--safe-t)) calc(14px + var(--safe-r)) calc(40px + var(--safe-b)) calc(14px + var(--safe-l));
   /* its own page: the glow of a lava pit far below, cracked dark stone above */
   background-color: #0b0505;
   background-image:
@@ -472,7 +502,7 @@ kbd {
 /* ---------- Gear button ---------- */
 .gear {
   position: fixed;
-  top: 12px; right: 12px;
+  top: calc(12px + var(--safe-t)); right: calc(12px + var(--safe-r));
   z-index: 40;
   width: 50px; height: 50px;
   padding: 9px;
@@ -492,7 +522,7 @@ kbd {
   z-index: 30;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: calc(16px + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l));
   overflow-y: auto;
   background: radial-gradient(ellipse at 50% 100%, rgba(120, 10, 5, 0.45), rgba(5, 2, 2, 0.8) 70%);
   animation: fadeIn 0.2s ease both;
@@ -676,6 +706,7 @@ kbd {
 .help-card { width: min(560px, 100%); text-align: left; }
 .help-card h3 { margin-top: 16px; }
 .help-card .play-btn { display: block; width: 100%; }
+.install-intro { margin: 0 0 12px; line-height: 1.5; font-size: 17px; color: var(--bone-2); }
 .help-list { margin: 0; padding-left: 20px; line-height: 1.5; font-size: 17px; color: var(--bone-2); }
 .help-list strong { color: #fff; }
 .legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
